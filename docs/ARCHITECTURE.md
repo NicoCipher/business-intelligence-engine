@@ -1,9 +1,10 @@
-# Architecture (current — schema v7)
+# Architecture
 
 `README.md` describes "Version 1" as it was first scoped, and its
 "Future modules" section still lists Knowledge Graph as unbuilt. That's
 no longer accurate — this document describes what actually exists today.
-Treat this file, not that section of the README, as current.
+Treat this file, not that section of the README, as current. See
+[Schema History](SCHEMA.md) for the current version and migration history.
 
 ## Data model
 
@@ -196,6 +197,20 @@ identity, and `lifecycle_state`/`trend` are exactly the kind of
 current-state field that distinction explicitly permits).
 
 Full transition-rule tables: `docs/SCHEMA.md`'s v9 entry.
+
+## Scheduler state and Observation V1 storage (schema v10–v11)
+
+Scheduler state and the single operator read checkpoint are stored in
+SQLite separately from intelligence records. Status reads do not update
+them; acknowledgement is an explicit mutation of the global checkpoint.
+
+Observation V1 stores interpretations and attempts against persisted
+Signal citations. It is separate from the older `Opportunity` rows in the
+pipeline diagram. The internal persistence service validates citations and
+records successes and operational failures separately. See the
+[v10](SCHEMA.md#v10--collector-and-operator-state) and
+[v11](SCHEMA.md#v11--immutable-observation-v1-persistence) schema entries
+for storage and migration boundaries.
 
 ## Explainability as an architectural constraint, not a feature
 

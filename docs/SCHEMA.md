@@ -9,7 +9,7 @@ read the corresponding `_migrate_vN()` docstring in `backend/database.py`
 directly; this file intentionally doesn't duplicate that reasoning in
 full, only enough to orient.
 
-Current version: **v9**. Defined by `database.SCHEMA_VERSION`.
+Current version: **v11**. Defined by `database.SCHEMA_VERSION`.
 
 ---
 
@@ -303,9 +303,54 @@ unconditionally in `_migrate_v9()`, outside any column-existence guard —
 the same fix already applied to `idx_opp_problem` (`_migrate_v6`) and
 `idx_entities_lifecycle`/`idx_rel_lifecycle` (`_migrate_v8`).
 
+## v10 — Collector and operator state
+
+Added five tables without backfilling older intelligence:
+
+| Table | What it retains |
+|---|---|
+| `collector_state` | Scheduler state per `(source, domain)`: intervals, quotas, run outcomes and backoff. |
+| `change_events` | Append-only change history for Problem and Opportunity events. |
+| `watchlists`, `alert_rules` | Watch targets and rule definitions. The opaque `client_id` is not a user or tenant, and these tables do not define delivery channels. |
+| `operator_state` | One global read checkpoint (`id = 1`), not settings or a per-user read receipt. |
+
+`_migrate_v10()` seeds the original five `business` collectors only when
+`collector_state` is empty. It also creates the missing singleton with
+an empty `last_seen_at`. Re-initialization preserves scheduler history
+and the operator's existing checkpoint.
+
+Reads do not advance the checkpoint. `GET /api/v1/changes/unseen` reads
+events by `created_at` through a server-generated `snapshot_at`.
+`POST /api/v1/operator-state/ack` explicitly advances the global
+checkpoint; the caller should pass that `snapshot_at`, not click time.
+Older or duplicate timestamps do not move it backward, and future
+timestamps are clamped to server time. Collector status reads do not
+change scheduling state.
+
+## v11 — Immutable Observation V1 persistence
+
+`interpreted_observations` stores an interpretation of an exact cited
+condition in one persisted Signal. `observation_runs` records the
+attempt separately: `produced` refers to a matching observation;
+`operational_failure` has no observation or production timestamp.
+`unknown` is a condition state, not a failed attempt. SQLite guards both
+tables against in-place changes and protects cited Signal text. A
+correction appends a successor rather than rewriting a retained result.
+
+The internal [Observation service](../backend/observation_service.py)
+validates citations against the stored Signal. A produced attempt
+commits the observation (or reuses an exact match) and its run together;
+an operational failure records the run only. This is distinct from the
+historical `Opportunity` records and does not add an HTTP endpoint.
+
+`_migrate_v11()` runs for fresh databases as well as v10 upgrades. Its
+tables, indexes, triggers and `schema_info` marker are installed in one
+savepoint, outside the initial bootstrap DDL. An SQLite error rolls
+back v11 without changing pre-existing intelligence; the savepoint is
+not a guarantee for earlier migrations. The [migration tests](../backend/tests/test_migration_v11.py)
+check fresh/upgrade schema parity and rollback on a v10 database.
+
 ---
-
-
 
 - **Migrations are immutable once shipped.** `_migrate_v4` was left
   untouched when v5/v6 needed related index changes — new migrations do
